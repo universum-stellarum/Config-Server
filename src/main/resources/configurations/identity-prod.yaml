@@ -1,7 +1,7 @@
 # ${PROD_*} vêm das variáveis de ambiente do Config Server.
 spring:
   datasource:
-    url: jdbc:postgresql://postgres/antares
+    url: jdbc:postgresql://postgresql-18/antares
     username: ${PROD_IDENTITY_USERNAME}
     password: ${PROD_IDENTITY_PASSWORD}
   data:

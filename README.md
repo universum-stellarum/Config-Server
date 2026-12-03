@@ -163,7 +163,7 @@ memória enche, e assim o cache nunca disputa espaço com dados persistentes.
 
 ### Bancos
 
-Postgres e Redis são acessados pelos aliases `postgres` e `redis` da rede Docker `database`,
+Postgres e Redis são acessados pelos aliases `postgresql-18` e `redis` da rede Docker `database`,
 nas portas padrão; por isso as URLs não têm porta. Um serviço que usa banco precisa estar
 nessa rede.
 
