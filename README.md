@@ -56,46 +56,47 @@ e `spring-boot-starter-actuator`. Nos testes: `spring-boot-starter-test` e
 
 ## 1. As configurações dos serviços
 
-Os arquivos ficam em `src/main/resources/configurations`. O arquivo sem perfil de cada serviço é
-a **base, com os valores de dev**; o arquivo `-prod` só sobrescreve o que muda em produção:
+Os arquivos ficam em `src/main/resources/configurations`, três por serviço: o arquivo sem perfil
+tem só o que é **igual nos dois ambientes**, e `-dev` e `-prod` têm o que muda em cada um:
 
 ```text
-application.yaml         # base de todos os serviços (dev): validação do JWT e endereços públicos
-application-prod.yaml    # o que muda em produção
-gateway.yaml             # base do gateway (dev)
+application.yaml         # comum a todos os serviços e ambientes: público dos tokens
+application-dev.yaml     # validação do JWT e endereços públicos de dev
+application-prod.yaml    # o mesmo em produção
+gateway.yaml             # comum ao gateway: porta, timeouts e rotas internas
+gateway-dev.yaml         # JWKS pela rede interna e CORS de dev
 gateway-prod.yaml
-identity.yaml            # base do identity (dev)
+identity.yaml            # comum ao identity: porta, JPA, Flyway, host do Redis
+identity-dev.yaml        # banco, usuários, senhas e prefixo do Redis de dev
 identity-prod.yaml
 ```
 
 Para `/identity/prod`, o servidor devolve quatro arquivos, do mais prioritário para o menos:
-`identity-prod.yaml`, `application-prod.yaml`, `identity.yaml` e `application.yaml`. Para
-`/identity/dev`, só os dois últimos existem. O cliente empilha os arquivos e, para cada chave,
-usa o primeiro que a tiver: chaves diferentes se complementam, e a mesma chave em dois arquivos
-fica com o de maior prioridade. Placeholders entre arquivos, como
-`app.jwt.issuer: ${spring.security.oauth2.resourceserver.jwt.issuer-uri}`, são resolvidos pelo
-cliente com tudo empilhado.
+`identity-prod.yaml`, `application-prod.yaml`, `identity.yaml` e `application.yaml`. O cliente
+empilha os arquivos e, para cada chave, usa o primeiro que a tiver: chaves diferentes se
+complementam, e a mesma chave em dois arquivos fica com o de maior prioridade. Placeholders entre
+arquivos, como `app.jwt.issuer: ${spring.security.oauth2.resourceserver.jwt.issuer-uri}`, são
+resolvidos pelo cliente com tudo empilhado.
 
-Como a base é dev, um perfil errado ou ausente nunca recebe valores de produção. A resposta de
-prod, por outro lado, também traz a base: o valor que vale é o de prod, mas os de dev chegam ao
-serviço como fonte de menor prioridade.
+Cada ambiente recebe só os próprios valores: a resposta de prod não traz nada de dev, e a de dev
+nada de prod. Um perfil errado ou ausente recebe só o que é comum, sem banco nem secrets, e o
+serviço não sobe.
 
-Atenção à ordem: `application-prod.yaml` vence `<serviço>.yaml`. Se um serviço sobrescreve na
-base um valor comum que também muda em produção, a linha precisa se repetir em
-`<serviço>-prod.yaml`. É o caso do `jwk-set-uri` do gateway, que usa a rede interna nos dois
-ambientes. Listas YAML não se combinam item a item: vale a lista inteira do arquivo de maior
-prioridade.
+Atenção à ordem: `application-<perfil>.yaml` vence `<serviço>.yaml`. Se um serviço precisa trocar
+um valor comum que muda por ambiente, a troca fica em `<serviço>-dev.yaml` e
+`<serviço>-prod.yaml`. É o caso do `jwk-set-uri` do gateway, que usa a rede interna. Listas YAML
+não se combinam item a item: vale a lista inteira do arquivo de maior prioridade.
 
-Um serviço novo ganha `<nome>.yaml` com os valores de dev e `<nome>-prod.yaml` com o que muda em
-produção. Para validar os access tokens, ele não precisa de nenhum valor próprio: basta ativar o
-resource server JWT do Spring Boot, que lê `spring.security.oauth2.resourceserver.jwt.*` de
-`application.yaml` e `application-prod.yaml`.
+Um serviço novo ganha `<nome>.yaml` com o que é comum e `<nome>-dev.yaml` e `<nome>-prod.yaml`
+com o que muda. Para validar os access tokens, ele não precisa de nenhum valor próprio: basta
+ativar o resource server JWT do Spring Boot, que lê `spring.security.oauth2.resourceserver.jwt.*`
+de `application*.yaml`.
 Para mudar uma configuração, edite o arquivo, faça commit e implante de novo: os arquivos vão
 dentro da imagem. Depois reinicie os serviços afetados para que leiam os valores novos.
 
 `accept-empty=false` retorna 404 quando nenhum arquivo combina com o pedido. Um nome
-desconhecido recebe a base comum (`application.yaml`), e um perfil desconhecido, como `default`,
-recebe os valores de dev; este é o comportamento oficial.
+desconhecido recebe só os arquivos `application*.yaml`, e um perfil desconhecido, como `default`,
+recebe só os arquivos sem perfil; este é o comportamento oficial.
 Os clientes ainda enviam um label (`dev` ou `prod`), herdado da época das branches.
 Com `add-label-locations=false`, o servidor ignora esse valor.
 
@@ -122,19 +123,19 @@ mesmo que o Spring usa para valores `{cipher}`.
   resolver; assim um placeholder no YAML nunca expõe outras variáveis do container.
 - Se a variável não existir ou estiver vazia, a consulta daquele serviço falha com 500 e o log
   do servidor diz qual variável falta, sem mostrar valores. O cliente não sobe com senha vazia.
-- Como a base de cada serviço é dev, a resposta de prod também carrega as variáveis `DEV_`:
-  todas, de dev e de prod, precisam estar definidas.
+- Cada resposta usa só as variáveis do próprio ambiente: `/identity/dev` não depende das
+  variáveis `PROD_`, e vice-versa.
 
 Secrets atuais, no formato `<AMBIENTE>_<SERVIÇO>_<CAMPO>`:
 
 | Variável | Usada em |
 | --- | --- |
-| `DEV_IDENTITY_USERNAME`, `DEV_IDENTITY_PASSWORD` | `identity.yaml`, Postgres de dev |
-| `DEV_IDENTITY_REDIS_USERNAME`, `DEV_IDENTITY_REDIS_PASSWORD` | `identity.yaml`, Redis de dev |
+| `DEV_IDENTITY_USERNAME`, `DEV_IDENTITY_PASSWORD` | `identity-dev.yaml`, Postgres de dev |
+| `DEV_IDENTITY_REDIS_USERNAME`, `DEV_IDENTITY_REDIS_PASSWORD` | `identity-dev.yaml`, Redis de dev |
 | `PROD_IDENTITY_USERNAME`, `PROD_IDENTITY_PASSWORD` | `identity-prod.yaml`, Postgres de prod |
 | `PROD_IDENTITY_REDIS_USERNAME`, `PROD_IDENTITY_REDIS_PASSWORD` | `identity-prod.yaml`, Redis de prod |
 
-Para um secret novo, use `${DEV_<SERVIÇO>_<CAMPO>}` no `<serviço>.yaml` e
+Para um secret novo, use `${DEV_<SERVIÇO>_<CAMPO>}` no `<serviço>-dev.yaml` e
 `${PROD_<SERVIÇO>_<CAMPO>}` no `<serviço>-prod.yaml`, e adicione as variáveis ao `compose.yml`,
 ao `.env.example`, a esta tabela e ao Environment do Dokploy.
 
@@ -148,8 +149,7 @@ prefixo de chave próprio, definido no seu YAML:
 spring:
   cache:
     redis:
-      key-prefix: "identity:dev:"     # identity:prod: em identity-prod.yaml
-      use-key-prefix: true
+      key-prefix: "identity:dev:"     # em identity-dev.yaml; identity:prod: em identity-prod.yaml
 ```
 
 O prefixo vale para o cache do Spring (`@Cacheable`). Se o serviço usar `RedisTemplate`
@@ -276,7 +276,7 @@ spring:
 ```
 
 Sem `spring.cloud.config.profile`, o Config Data consulta primeiro `/identity/default`, que
-devolve a base, com os valores de dev.
+devolve só o que é comum, sem banco nem secrets.
 O import obrigatório, **sem `optional:`**, faz a inicialização falhar se o servidor estiver
 indisponível. O cliente não precisa de nenhuma variável `DEV_` ou `PROD_`.
 

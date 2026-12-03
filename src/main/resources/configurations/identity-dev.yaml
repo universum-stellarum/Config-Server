@@ -1,0 +1,20 @@
+# ${DEV_*} vêm das variáveis de ambiente do Config Server.
+spring:
+  datasource:
+    url: jdbc:postgresql://100.64.10.1:5432/antares_dev
+    username: ${DEV_IDENTITY_USERNAME}
+    password: ${DEV_IDENTITY_PASSWORD}
+  data:
+    redis:
+      username: ${DEV_IDENTITY_REDIS_USERNAME}
+      password: ${DEV_IDENTITY_REDIS_PASSWORD}
+  cache:
+    redis:
+      # Todas as chaves do identity neste ambiente ficam sob este prefixo, e o usuário do Redis (ACL)
+      # só tem acesso a ele: um serviço ou ambiente nunca enxerga as chaves do outro.
+      key-prefix: "identity:dev:"
+springdoc:
+  api-docs:
+    enabled: true
+  swagger-ui:
+    enabled: true

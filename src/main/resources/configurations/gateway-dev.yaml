@@ -1,0 +1,12 @@
+spring:
+  security:
+    oauth2:
+      resourceserver:
+        jwt:
+          # Sobrescreve o valor comum: o gateway busca a chave direto no identity, pela rede interna.
+          # Fica aqui, e não em gateway.yaml, porque application-dev.yaml tem prioridade sobre gateway.yaml.
+          jwk-set-uri: ${gateway.routes.identity}/.well-known/jwks.json
+
+gateway:
+  cors:
+    allowed-origins: https://development.universum.api.br

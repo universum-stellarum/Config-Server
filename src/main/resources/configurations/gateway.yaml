@@ -1,14 +1,8 @@
-# Base do gateway, com os valores de dev. gateway-prod.yaml sobrescreve o que muda em produção.
+# Comum ao gateway nos dois ambientes; o que muda fica em gateway-dev.yaml e gateway-prod.yaml.
 server:
   port: 8080
 
 spring:
-  security:
-    oauth2:
-      resourceserver:
-        jwt:
-          # Sobrescreve o valor de application.yaml: o gateway busca a chave direto no identity, pela rede interna.
-          jwk-set-uri: ${gateway.routes.identity}/.well-known/jwks.json
   cloud:
     gateway:
       server:
@@ -25,5 +19,3 @@ gateway:
     storage: http://storage:8080
     notification: http://notification:8080
     finance: http://finance:8080
-  cors:
-    allowed-origins: https://development.universum.api.br

@@ -1,4 +1,4 @@
-# Só o que muda em produção; o resto vem de identity.yaml.
+# ${PROD_*} vêm das variáveis de ambiente do Config Server.
 spring:
   datasource:
     url: jdbc:postgresql://100.64.10.1:5432/antares
@@ -10,6 +10,8 @@ spring:
       password: ${PROD_IDENTITY_REDIS_PASSWORD}
   cache:
     redis:
+      # Todas as chaves do identity neste ambiente ficam sob este prefixo, e o usuário do Redis (ACL)
+      # só tem acesso a ele: um serviço ou ambiente nunca enxerga as chaves do outro.
       key-prefix: "identity:prod:"
 springdoc:
   api-docs:

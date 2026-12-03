@@ -111,19 +111,15 @@ class ConfigServerIntegrationTests {
     }
 
     @Test
-    void developmentNeverReceivesProductionValues() throws Exception {
-        assertThat(get("/identity/dev").body()).doesNotContain(PROD_POSTGRES, "production.universum.api.br");
-        assertThat(get("/gateway/dev").body()).doesNotContain("production.universum.api.br");
-    }
-
-    @Test
-    void productionOverridesEveryDevelopmentValue() throws Exception {
-        // A resposta de prod também traz a base (dev) como fonte de menor prioridade; o que vale é o combinado.
+    void eachEnvironmentReceivesOnlyItsOwnValues() throws Exception {
+        // Nenhuma fonte da resposta, nem as de menor prioridade, traz valores do outro ambiente.
         for (String application : new String[] {"identity", "gateway", "unknown-service"}) {
-            Map<String, Object> properties = merge(read(get("/" + application + "/prod")));
-            assertThat(properties.values()).as(application).noneMatch(value ->
-                    value.toString().contains("development.universum.api.br") || value.equals(DEV_POSTGRES)
-                            || value.toString().contains("antares_dev"));
+            assertThat(get("/" + application + "/dev").body()).as(application)
+                    .doesNotContain(PROD_USERNAME, PROD_POSTGRES, PROD_REDIS_USERNAME, PROD_REDIS,
+                            "production.universum.api.br", "identity:prod:", "/antares\"");
+            assertThat(get("/" + application + "/prod").body()).as(application)
+                    .doesNotContain(DEV_USERNAME, DEV_POSTGRES, DEV_REDIS_USERNAME, DEV_REDIS,
+                            "development.universum.api.br", "identity:dev:", "antares_dev");
         }
     }
 
@@ -146,14 +142,17 @@ class ConfigServerIntegrationTests {
     }
 
     @Test
-    void unknownProfilesFallBackToDevelopmentNeverToProduction() throws Exception {
-        for (String profile : new String[] {"default", "Dev", "test"}) {
+    void unknownProfilesReceiveNoEnvironmentValues() throws Exception {
+        // Um perfil errado recebe só o que é comum: nem banco, nem secrets, nem endereços de ambiente.
+        for (String profile : new String[] {"default", "test", "staging"}) {
             var response = get("/identity/" + profile);
             assertThat(response.statusCode()).isEqualTo(200);
             assertThat(merge(read(response))).as(profile)
-                    .containsEntry("spring.datasource.url", "jdbc:postgresql://100.64.10.1:5432/antares_dev")
-                    .containsEntry("spring.datasource.password", DEV_POSTGRES);
-            assertThat(response.body()).as(profile).doesNotContain(PROD_POSTGRES, "production.universum.api.br");
+                    .containsEntry("spring.datasource.driver-class-name", "org.postgresql.Driver")
+                    .doesNotContainKeys("spring.datasource.url", "spring.datasource.username",
+                            "spring.datasource.password", "spring.data.redis.password",
+                            "spring.security.oauth2.resourceserver.jwt.issuer-uri");
+            assertThat(response.body()).as(profile).doesNotContain("${DEV_", "${PROD_", "universum.api.br/");
         }
     }
 
