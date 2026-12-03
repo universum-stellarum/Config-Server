@@ -1,7 +1,7 @@
 # ${DEV_*} vêm das variáveis de ambiente do Config Server.
 spring:
   datasource:
-    url: jdbc:postgresql://100.64.10.1:5432/antares_dev
+    url: jdbc:postgresql://postgres/antares_dev
     username: ${DEV_IDENTITY_USERNAME}
     password: ${DEV_IDENTITY_PASSWORD}
   data:

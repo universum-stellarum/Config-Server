@@ -7,8 +7,8 @@
 
 Um Spring Cloud Config Server para estudos: **uma instância**, com as configurações dos
 microserviços nos perfis `dev` e `prod` guardadas no próprio projeto. Os secrets sensíveis vêm
-de variáveis de ambiente do servidor. A API é publicada somente no IP privado da Tailscale do
-servidor Linux.
+de variáveis de ambiente do servidor. Nenhuma porta é publicada no host: só os containers das
+redes `universum-dev` e `universum-prod` alcançam o servidor, pelo alias `config-server`.
 
 Java 21 · Spring Boot 4.1.2 · Spring Cloud 2025.1.4 (Config 5.0.6) · Maven · Docker Compose.
 As versões são gerenciadas pelo parent do Boot e pelo BOM do Cloud, mantendo a verificação de compatibilidade.
@@ -16,9 +16,9 @@ As versões são gerenciadas pelo parent do Boot e pelo BOM do Cloud, mantendo a
 ## Como funciona
 
 ```text
-IntelliJ / microserviços Docker
+microserviços Docker
              │
-             │ HTTP pela rede privada — /identity/dev ou /identity/prod
+             │ HTTP pela rede do ambiente — /identity/dev ou /identity/prod
              ▼
      Aldebaran :8888 ── lê ──► src/main/resources/configurations/*.yaml (dentro do jar)
              │
@@ -47,7 +47,6 @@ Dockerfile
 compose.yml
 docker/healthcheck.sh
 .env.example
-docs/VERIFICACAO.md
 ```
 
 Dependências de produção: `spring-cloud-config-server`, `spring-boot-starter-security`
@@ -137,7 +136,7 @@ Secrets atuais, no formato `<AMBIENTE>_<SERVIÇO>_<CAMPO>`:
 
 Para um secret novo, use `${DEV_<SERVIÇO>_<CAMPO>}` no `<serviço>-dev.yaml` e
 `${PROD_<SERVIÇO>_<CAMPO>}` no `<serviço>-prod.yaml`, e adicione as variáveis ao `compose.yml`,
-ao `.env.example`, a esta tabela e ao Environment do Dokploy.
+ao `.env.example`, a esta tabela e às variáveis de ambiente do deploy.
 
 ### Redis: um prefixo por serviço e ambiente
 
@@ -155,23 +154,27 @@ spring:
 O prefixo vale para o cache do Spring (`@Cacheable`). Se o serviço usar `RedisTemplate`
 diretamente, ele mesmo precisa aplicar o prefixo às chaves.
 
-O isolamento de verdade vem do Redis: um usuário por serviço e ambiente, com ACL restrito ao
-prefixo. Mesmo com um bug, o Redis recusa o acesso às chaves de outro serviço ou ambiente:
+O isolamento de verdade vem do Redis: um usuário por serviço e ambiente, restrito ao prefixo.
+Mesmo com um bug, o Redis recusa o acesso às chaves de outro serviço ou ambiente. Os usuários são
+criados pelo repositório do Redis a partir de `REDIS_USER_<SERVIÇO>_<AMBIENTE>`: por exemplo,
+`REDIS_USER_IDENTITY_DEV` cria `identity-dev`, restrito a `identity:dev:*`. Use esse usuário e a
+mesma senha em `DEV_IDENTITY_REDIS_USERNAME` e `DEV_IDENTITY_REDIS_PASSWORD`.
 
-```text
-ACL SETUSER identity-dev on >SENHA ~identity:dev:* &identity:dev:* +@all -@dangerous
-ACL SETUSER identity-prod on >SENHA ~identity:prod:* &identity:prod:* +@all -@dangerous
-```
+O cache tem TTL (`spring.cache.redis.time-to-live`): o Redis só descarta chaves com TTL quando a
+memória enche, e assim o cache nunca disputa espaço com dados persistentes.
 
-Use esses usuários e senhas em `DEV_IDENTITY_REDIS_*` e `PROD_IDENTITY_REDIS_*`.
+### Bancos
+
+Postgres e Redis são acessados pelos aliases `postgres` e `redis` da rede Docker `database`,
+nas portas padrão; por isso as URLs não têm porta. Um serviço que usa banco precisa estar
+nessa rede.
 
 ## 2. Configure as variáveis do Aldebaran
 
-Copie `.env.example` para `.env` local ou preencha Environment no Dokploy.
+Copie `.env.example` para `.env` local ou preencha as variáveis de ambiente do deploy.
 
 | Variável | Uso |
 | --- | --- |
-| `CONFIG_SERVER_BIND_IP` | IPv4 da Tailscale realmente atribuído ao host Linux; obrigatório no Compose |
 | `DEV_*`, `PROD_*` | Secrets dos serviços; veja a tabela acima |
 
 A porta é fixa: `8888`.
@@ -180,32 +183,17 @@ Valores com caracteres especiais devem usar aspas simples no formato dotenv.
 O Compose usa `environment:` para encaminhar explicitamente cada variável; um arquivo
 `.env` ao lado do Compose, sozinho, não injeta tudo no processo.
 
-## 3. Implante uma instância no Dokploy
+## 3. Implante uma instância
 
-O host deve ter Docker e Tailscale em funcionamento, com a interface de rede do host.
-Este Compose pressupõe Tailscale no Linux, não um endereço disponível somente dentro
-de um container/sidecar ou em modo userspace.
-
-Antes do deploy, no host:
+As redes dos ambientes são externas e precisam existir antes do deploy:
 
 ```bash
-tailscale status
-tailscale ip -4
-ip -4 addr show dev tailscale0
+docker network create universum-dev
+docker network create universum-prod
 ```
 
-Use em `CONFIG_SERVER_BIND_IP` o endereço presente nessa interface.
-`100.64.10.1` é apenas ilustrativo: não está fixado na aplicação.
-Não use `0.0.0.0`, um IP público ou o endereço Tailscale do seu computador.
-
-No Dokploy:
-
-1. Crie **um** recurso Docker Compose para o repositório `universum-stellarum/Config-Server`.
-2. Selecione `compose.yml` no modo Docker Compose, não Docker Stack/Swarm.
-3. Preencha Environment com as variáveis acima.
-4. Faça deploy com build. Não configure domínio público, proxy público ou Cloudflare Tunnel.
-
-Para reproduzir no host Linux:
+Faça o deploy de **uma** instância, a partir de `compose.yml`, com build e as variáveis acima.
+Não configure domínio nem proxy público. Para reproduzir manualmente:
 
 ```bash
 docker compose config --quiet
@@ -215,43 +203,21 @@ docker compose ps
 
 Para construir apenas a imagem: `docker build -t config-server:local .`.
 
-O mapeamento de porta usa `host_ip: ${CONFIG_SERVER_BIND_IP}`, sem fallback para todas as interfaces.
-Se o IP não existir no host, corrija a interface antes de continuar; não troque por `0.0.0.0`.
-Mantenha o serviço Tailscale ativo antes de iniciar o container, inclusive após reiniciar o host.
-
+O container usa só `expose: 8888` e entra nas duas redes com o alias `config-server`.
 A imagem final usa JRE 21 e UID/GID 10001. O Compose mantém restart policy, health check,
 filesystem somente leitura, capabilities removidas e ausência de privilégios.
-Não é necessário compartilhar a rede Docker dos microserviços: eles usarão o IP privado do host.
 
-## 4. Teste a rede privada
+## 4. Teste pela rede do ambiente
 
-No host, confirme a publicação específica sem imprimir as variáveis secretas:
+O servidor só é alcançável de dentro das redes. Teste com um container temporário:
 
 ```bash
-docker inspect "$(docker compose ps -q config-server)" --format '{{json .HostConfig.PortBindings}}'
-curl --fail http://SEU_IP_TAILSCALE:8888/actuator/health
-curl --fail http://SEU_IP_TAILSCALE:8888/gateway/dev
+docker run --rm --network universum-dev curlimages/curl   --fail --connect-timeout 5 http://config-server:8888/actuator/health
+docker run --rm --network universum-dev curlimages/curl   --fail --connect-timeout 5 http://config-server:8888/gateway/dev
 ```
 
-Repita o curl no computador conectado à Tailscale antes de iniciar o cliente no IntelliJ.
-No PowerShell, use `curl.exe`. Lembre que `/identity/dev` devolve as senhas em texto claro:
+Repita com `universum-prod`. Lembre que `/identity/dev` devolve as senhas em texto claro:
 consulte em terminal privado.
-
-Teste também **a partir da rede do container cliente**, pois Docker → IP Tailscale do host
-depende de roteamento e regras de firewall/NAT:
-
-```bash
-docker run --rm --network NOME_DA_REDE_DO_CLIENTE curlimages/curl:latest \
-  --fail --connect-timeout 5 http://SEU_IP_TAILSCALE:8888/actuator/health
-```
-
-Se não conectar, confira `tailscale status`, `ip route`, regras de acesso da tailnet,
-regras do firewall e o encaminhamento/NAT do Docker. Não desabilite indiscriminadamente o firewall.
-Verifique tanto host→serviço quanto container→host; sucesso no host não garante sucesso no container.
-
-Restrinja a porta 8888 às origens necessárias nas regras de rede e da tailnet.
-A publicação por IP não substitui a análise das regras do Docker/firewall nem impede acesso
-de outros containers/usuários confiáveis do host. Não conecte o serviço a um proxy público.
 
 ## 5. Configure os clientes
 
@@ -280,24 +246,23 @@ devolve só o que é comum, sem banco nem secrets.
 O import obrigatório, **sem `optional:`**, faz a inicialização falhar se o servidor estiver
 indisponível. O cliente não precisa de nenhuma variável `DEV_` ou `PROD_`.
 
-Use o mesmo endereço na execução local pelo IntelliJ e nos containers.
+Nos containers, use `CONFIG_SERVER_URL=http://config-server:8888`, na rede do ambiente.
 `localhost`/127.0.0.1 dentro de um container aponta para o próprio container.
 Nomes e aliases Docker não definem o perfil Spring.
 
 ## Atualizações e limites
 
 As configurações vão dentro da imagem: mudar um YAML exige novo deploy do Config Server.
-Mudar um secret exige recriar o container com o novo Environment. Nos dois casos, os clientes
+Mudar um secret exige recriar o container com as novas variáveis. Nos dois casos, os clientes
 já iniciados mantêm seus valores: reinicie o microserviço para recarregá-los.
 Não há Cloud Bus nem mecanismo próprio de atualização.
 
-**Leitura de configurações não exige autenticação HTTP. Qualquer cliente que consiga acessar
-a API privada pode consultar configurações e secrets de outras aplicações e de DEV e PROD.**
-Essa escolha depende da confiança nos dispositivos/usuários da VPN e nas regras do host.
+**Leitura de configurações não exige autenticação HTTP. Qualquer container das redes
+`universum-dev` e `universum-prod` pode consultar configurações e secrets de outras aplicações
+e de DEV e PROD.** Essa escolha depende da confiança nos containers dessas redes.
 Só leituras (`GET`) são aceitas; os endpoints `/encrypt`, `/decrypt` e `/key` ficam bloqueados.
 
-HTTP simples é uma decisão para este laboratório, no trajeto privado protegido pela Tailscale.
-O trecho local Docker→host depende da segurança do próprio host/rede Docker.
+HTTP simples é uma decisão para este laboratório: o tráfego não sai das redes Docker do host.
 Para outras redes, usuários ou requisitos, use HTTPS e autenticação/autorização apropriadas.
 
 Se o servidor estiver indisponível, novos clientes com import obrigatório não iniciam;
@@ -319,9 +284,7 @@ variáveis `DEV_*` e `PROD_*`. Verificam os dois perfis do identity e do gateway
 a preservação dos demais placeholders, a separação entre DEV e PROD, o bloqueio de escrita e
 criptografia, a ausência de secrets no log e clientes Spring reais em JVMs separadas, que recebem
 usuários e senhas sem ter nenhuma variável `DEV_` ou `PROD_`.
-Não é necessário Tailscale, Postgres ou Redis para a suíte.
-
-Resultados realmente executados e limitações do ambiente: [docs/VERIFICACAO.md](docs/VERIFICACAO.md).
+Não é necessário Postgres ou Redis para a suíte.
 
 ## Referências oficiais
 

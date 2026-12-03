@@ -32,7 +32,7 @@ public class SecurityConfiguration {
                                 "/key",
                                 "/key/**"
                         ).denyAll()
-                        // A rede Tailscale é o limite de acesso às configurações de todos os serviços.
+                        // Só as redes Docker dos ambientes alcançam o servidor: elas são o limite de acesso.
                         .requestMatchers(HttpMethod.GET, "/**").permitAll()
                         .anyRequest().denyAll())
                 .build();

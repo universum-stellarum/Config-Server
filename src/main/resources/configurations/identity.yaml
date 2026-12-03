@@ -5,15 +5,17 @@ spring:
   threads:
     virtual:
       enabled: true
+  # postgres e redis: aliases na rede Docker database, nas portas padrão (5432 e 6379).
   datasource:
     driver-class-name: org.postgresql.Driver
   data:
     redis:
-      host: 100.64.10.1
-      port: 6379
+      host: redis
   cache:
     redis:
       use-key-prefix: true
+      # Com TTL, o Redis pode descartar o cache quando a memória enche, sem tocar nos dados.
+      time-to-live: 1h
   jpa:
     open-in-view: false
     hibernate:
