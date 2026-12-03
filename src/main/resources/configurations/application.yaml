@@ -1,0 +1,28 @@
+# Base de todos os serviços, com os valores de dev. application-prod.yaml sobrescreve o que muda em produção.
+#
+# Endereços dos microsserviços, sempre pela URI pública: toda chamada entre serviços passa pelo
+# gateway (autenticação, logs, CORS). Os mesmos valores funcionam no servidor e na máquina local.
+# Cada serviço fica sob o próprio prefixo; só o JWKS do identity fica na raiz (/.well-known/jwks.json).
+spring:
+  security:
+    oauth2:
+      resourceserver:
+        jwt:
+          # Validação dos access tokens emitidos pelo identity, comum a todos os serviços.
+          jwk-set-uri: "https://development.universum.api.br/.well-known/jwks.json"
+          issuer-uri: "https://development.universum.api.br"
+          audiences: "universum-api"
+
+universum:
+  services:
+    identity:
+      url: "https://development.universum.api.br/identity"
+
+    storage:
+      url: "https://development.universum.api.br/storage"
+
+    notification:
+      url: "https://development.universum.api.br/notification"
+
+    finance:
+      url: "https://development.universum.api.br/finance"

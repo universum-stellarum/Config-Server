@@ -1,0 +1,14 @@
+# Só o que muda em produção; o resto vem de identity.yaml.
+spring:
+  datasource:
+    url: jdbc:postgresql://100.64.10.1:5432/antares
+    username: antares_app
+    password: ${SECRET_IDENTITY_PROD_POSTGRES_PASSWORD}
+  data:
+    redis:
+      database: 0
+springdoc:
+  api-docs:
+    enabled: false
+  swagger-ui:
+    enabled: false

@@ -1,0 +1,22 @@
+# Só o que muda em produção; o resto vem de application.yaml.
+spring:
+  security:
+    oauth2:
+      resourceserver:
+        jwt:
+          jwk-set-uri: "https://production.universum.api.br/.well-known/jwks.json"
+          issuer-uri: "https://production.universum.api.br"
+
+universum:
+  services:
+    identity:
+      url: "https://production.universum.api.br/identity"
+
+    storage:
+      url: "https://production.universum.api.br/storage"
+
+    notification:
+      url: "https://production.universum.api.br/notification"
+
+    finance:
+      url: "https://production.universum.api.br/finance"

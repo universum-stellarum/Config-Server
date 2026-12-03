@@ -6,14 +6,11 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.Base64;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
-import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -26,156 +23,152 @@ import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.cloud.config.environment.Environment;
 import org.springframework.cloud.config.server.environment.MultipleJGitEnvironmentRepository;
+import org.springframework.cloud.config.server.environment.NativeEnvironmentRepository;
 import org.springframework.context.ApplicationContext;
 import org.springframework.test.annotation.DirtiesContext;
-import org.springframework.test.context.DynamicPropertyRegistry;
-import org.springframework.test.context.DynamicPropertySource;
 import tools.jackson.databind.json.JsonMapper;
 
-@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
-        properties = "encrypt.key=study-only-encryption-key-not-for-production")
+/** Sobe o Config Server com os arquivos reais de configurations/ e senhas fictícias nas variáveis. */
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
+        "SECRET_IDENTITY_DEV_POSTGRES_PASSWORD=" + ConfigServerIntegrationTests.DEV_POSTGRES,
+        "SECRET_IDENTITY_PROD_POSTGRES_PASSWORD=" + ConfigServerIntegrationTests.PROD_POSTGRES,
+        "SECRET_REDIS_PASSWORD=" + ConfigServerIntegrationTests.REDIS})
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 @ExtendWith(OutputCaptureExtension.class)
 class ConfigServerIntegrationTests {
-    private static final LocalConfigRepository REPOSITORY = createRepository();
-    private static final String ADMIN = "study-admin";
-    private static final String PASSWORD = "study-only-admin-password";
+    static final String DEV_POSTGRES = "fictitious-identity-dev-postgres-password";
+    static final String PROD_POSTGRES = "fictitious-identity-prod-postgres-password";
+    static final String REDIS = "fictitious-redis-password";
     private final HttpClient http = HttpClient.newHttpClient();
     @LocalServerPort int port;
     @Autowired ApplicationContext context;
 
-    private static LocalConfigRepository createRepository() {
-        try {
-            return new LocalConfigRepository();
-        } catch (Exception failure) {
-            throw new ExceptionInInitializerError(failure);
+    @Test
+    void usesTheOfficialNativeBackend() {
+        assertThat(context.getBeansOfType(NativeEnvironmentRepository.class)).isNotEmpty();
+        assertThat(context.getBeanNamesForType(MultipleJGitEnvironmentRepository.class)).isEmpty();
+    }
+
+    @ParameterizedTest
+    @CsvSource({"dev,development", "prod,production"})
+    void servesIdentityWithSecretsFromEnvironmentVariables(String profile, String host) throws Exception {
+        var response = get("/identity/" + profile);
+        assertThat(response.statusCode()).isEqualTo(200);
+        Map<String, Object> properties = merge(read(response));
+        assertThat(properties)
+                .containsEntry("spring.datasource.password", profile.equals("dev") ? DEV_POSTGRES : PROD_POSTGRES)
+                .containsEntry("spring.data.redis.password", REDIS)
+                .containsEntry("spring.data.redis.database", profile.equals("dev") ? 1 : 0)
+                .containsEntry("spring.datasource.driver-class-name", "org.postgresql.Driver")
+                // Emissor e público do identity vêm dos mesmos valores que todos usam para validar tokens.
+                .containsEntry("app.jwt.issuer", "${spring.security.oauth2.resourceserver.jwt.issuer-uri}")
+                .containsEntry("app.jwt.audience", "${spring.security.oauth2.resourceserver.jwt.audiences}")
+                .containsEntry("universum.services.identity.url", "https://" + host + ".universum.api.br/identity")
+                .containsEntry("spring.security.oauth2.resourceserver.jwt.issuer-uri", "https://" + host + ".universum.api.br")
+                .containsEntry("spring.security.oauth2.resourceserver.jwt.audiences", "universum-api")
+                .containsEntry("spring.security.oauth2.resourceserver.jwt.jwk-set-uri",
+                        "https://" + host + ".universum.api.br/.well-known/jwks.json");
+        // CORS é responsabilidade do gateway.
+        assertThat(properties.keySet()).noneMatch(key -> key.startsWith("app.cors."));
+        assertThat(response.body()).doesNotContain("${SECRET_");
+    }
+
+    @ParameterizedTest
+    @CsvSource({"dev,development", "prod,production"})
+    void servesGatewayAndKeepsItsOwnPlaceholdersForTheClient(String profile, String host) throws Exception {
+        var response = get("/gateway/" + profile);
+        assertThat(response.statusCode()).isEqualTo(200);
+        Map<String, Object> properties = merge(read(response));
+        assertThat(properties)
+                .containsEntry("gateway.cors.allowed-origins", "https://" + host + ".universum.api.br")
+                // O arquivo do gateway com perfil vence o valor comum de application-<perfil>.yaml.
+                .containsEntry("spring.security.oauth2.resourceserver.jwt.jwk-set-uri",
+                        "${gateway.routes.identity}/.well-known/jwks.json")
+                .containsEntry("spring.security.oauth2.resourceserver.jwt.issuer-uri", "https://" + host + ".universum.api.br")
+                .containsEntry("spring.security.oauth2.resourceserver.jwt.audiences", "universum-api")
+                // gateway.yaml, sem perfil, vale para os dois ambientes.
+                .containsEntry("gateway.routes.identity", "http://identity:8080")
+                .containsEntry("server.port", 8080)
+                .doesNotContainKeys("gateway.security.public-post-paths", "gateway.security.jwt-audience");
+        assertThat(properties.keySet()).noneMatch(key -> key.startsWith("spring.datasource."));
+        assertThat(response.body()).doesNotContain(DEV_POSTGRES, PROD_POSTGRES, REDIS);
+    }
+
+    @Test
+    void developmentNeverReceivesProductionValues() throws Exception {
+        assertThat(get("/identity/dev").body()).doesNotContain(PROD_POSTGRES, "production.universum.api.br");
+        assertThat(get("/gateway/dev").body()).doesNotContain("production.universum.api.br");
+    }
+
+    @Test
+    void productionOverridesEveryDevelopmentValue() throws Exception {
+        // A resposta de prod também traz a base (dev) como fonte de menor prioridade; o que vale é o combinado.
+        for (String application : new String[] {"identity", "gateway", "unknown-service"}) {
+            Map<String, Object> properties = merge(read(get("/" + application + "/prod")));
+            assertThat(properties.values()).as(application).noneMatch(value ->
+                    value.toString().contains("development.universum.api.br") || value.equals(DEV_POSTGRES)
+                            || value.toString().contains("antares_dev"));
         }
     }
 
-    @DynamicPropertySource
-    static void properties(DynamicPropertyRegistry properties) {
-        properties.add("CONFIG_GIT_URI", REPOSITORY::uri);
-        properties.add("CONFIG_GIT_USERNAME", () -> "study-git-user");
-        properties.add("CONFIG_GIT_TOKEN", () -> "study-only-git-token");
-        properties.add("CONFIG_GIT_DEFAULT_LABEL", () -> "main");
-        properties.add("CONFIG_ADMIN_USERNAME", () -> ADMIN);
-        properties.add("CONFIG_ADMIN_PASSWORD", () -> PASSWORD);
-        properties.add("spring.cloud.config.server.git.basedir", REPOSITORY::cacheDirectory);
-    }
-
-    @AfterAll
-    static void stopGit() throws Exception {
-        REPOSITORY.close();
+    @ParameterizedTest
+    @ValueSource(strings = {"dev", "prod"})
+    void ignoresTheLabelClientsStillSend(String profile) throws Exception {
+        var withoutLabel = merge(read(get("/identity/" + profile)));
+        var withLabel = merge(read(get("/identity/" + profile + "/" + profile)));
+        assertThat(withLabel).isEqualTo(withoutLabel);
     }
 
     @Test
-    void startsWithTheOfficialGitBackendAndAWritableClone() {
-        var key = context.getBean(org.springframework.cloud.bootstrap.encrypt.KeyProperties.class);
-        assertThat(key.getKey()).isEqualTo(LocalConfigRepository.ENCRYPTION_KEY);
-        assertThat(key.getSalt()).isEqualTo("deadbeef");
-        assertThat(context.getBean("defaultEnvironmentRepository"))
-                .isInstanceOf(MultipleJGitEnvironmentRepository.class);
-        assertThat(context.getEnvironment().getActiveProfiles()).doesNotContain("native", "dev", "prod");
-        assertThat(Path.of(REPOSITORY.cacheDirectory(), ".git")).isDirectory();
+    void unknownApplicationReceivesOnlyTheCommonConfiguration() throws Exception {
+        var response = get("/unknown-service/dev");
+        assertThat(response.statusCode()).isEqualTo(200);
+        assertThat(merge(read(response))).containsKey("universum.services.identity.url")
+                .containsEntry("spring.security.oauth2.resourceserver.jwt.jwk-set-uri",
+                        "https://development.universum.api.br/.well-known/jwks.json")
+                .doesNotContainKeys("spring.datasource.password", "spring.data.redis.password");
     }
 
-    @ParameterizedTest
-    @CsvSource({"identity,dev", "identity,prod", "gateway,dev", "gateway,prod",
-            "finance-service,dev", "finance-service,prod"})
-    void servesAllApplicationsAndEnvironmentsWithoutAuthentication(String application, String profile) throws Exception {
-        var response = get("/" + application + "/" + profile);
-        assertThat(response.statusCode()).isEqualTo(200);
-        Environment environment = new JsonMapper().readValue(response.body(), Environment.class);
-        assertThat(environment.getProfiles()).containsExactly(profile);
-        assertThat(environment.getVersion()).isNotBlank();
-        Map<String, Object> properties = merge(environment);
-        assertThat(properties).containsEntry("universum.organization", "Universum Digitalis")
-                .containsEntry("universum.message", application + "-" + profile);
-        if (application.equals("gateway")) {
-            assertThat(properties.keySet()).noneMatch(key -> key.startsWith("spring.datasource."));
-        } else {
-            assertThat(properties).containsEntry("spring.datasource.password",
-                    "fictitious-" + application + "-" + profile + "-password");
+    @Test
+    void unknownProfilesFallBackToDevelopmentNeverToProduction() throws Exception {
+        for (String profile : new String[] {"default", "Dev", "test"}) {
+            var response = get("/identity/" + profile);
+            assertThat(response.statusCode()).isEqualTo(200);
+            assertThat(merge(read(response))).as(profile)
+                    .containsEntry("spring.datasource.url", "jdbc:postgresql://100.64.10.1:5432/antares_dev")
+                    .containsEntry("spring.datasource.password", DEV_POSTGRES);
+            assertThat(response.body()).as(profile).doesNotContain(PROD_POSTGRES, "production.universum.api.br");
         }
-        assertThat(response.body()).doesNotContain("{cipher}", PASSWORD, "study-only-git-token",
-                LocalConfigRepository.ENCRYPTION_KEY, "spring.security.user.password");
-    }
-
-    @Test
-    void acceptsDefaultProfileDuringConfigDataBootstrap() throws Exception {
-        var response = get("/identity/default");
-        assertThat(response.statusCode()).isEqualTo(200);
-        Map<String, Object> properties = merge(new JsonMapper().readValue(response.body(), Environment.class));
-        assertThat(properties).containsEntry("universum.organization", "Universum Digitalis")
-                .doesNotContainKey("spring.datasource.password");
-    }
-
-    @Test
-    void usesOfficialLabelProfileAndPrecedenceRules() throws Exception {
-        var response = get("/identity/dev,prod/main");
-        assertThat(response.statusCode()).isEqualTo(200);
-        Map<String, Object> properties = merge(new JsonMapper().readValue(response.body(), Environment.class));
-        assertThat(properties).containsEntry("universum.message", "identity-prod");
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"/identity-dev.yml", "/identity-prod.properties"})
-    void supportsOfficialAlternativeRepresentations(String path) throws Exception {
-        assertThat(get(path).statusCode()).isEqualTo(200);
+    @ValueSource(strings = {"/encrypt/status", "/key", "/key/identity/dev"})
+    void deniesEncryptionEndpoints(String path) throws Exception {
+        assertThat(get(path).statusCode()).isEqualTo(403);
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"/encrypt", "/decrypt", "/encrypt/identity/dev", "/decrypt/identity/prod"})
-    void protectsEveryAdministrativeVariant(String path) throws Exception {
-        assertThat(post(path, "fictitious-input", null).statusCode()).isEqualTo(401);
-        assertThat(post(path, "fictitious-input", "incorrect-password").statusCode()).isEqualTo(401);
+    @ValueSource(strings = {"/encrypt", "/decrypt", "/identity/dev"})
+    void deniesWrites(String path) throws Exception {
+        assertThat(post(path).statusCode()).isEqualTo(403);
     }
 
     @Test
-    void protectsEncryptionStatusAndKeyEndpoints() throws Exception {
-        assertThat(get("/encrypt/status").statusCode()).isEqualTo(401);
-        assertThat(get("/key").statusCode()).isEqualTo(401);
-        assertThat(get("/key/identity/dev").statusCode()).isEqualTo(401);
-    }
-
-    @ParameterizedTest
-    @ValueSource(strings = {"", "/identity/dev"})
-    void encryptsAndDecryptsUsingOfficialEndpoints(String suffix) throws Exception {
-        String plain = "fictitious-value-with-+-$-and-spaces";
-        var encrypted = post("/encrypt" + suffix, plain, PASSWORD);
-        assertThat(encrypted.statusCode()).isEqualTo(200);
-        assertThat(encrypted.body()).isNotBlank().doesNotContain(plain);
-        var decrypted = post("/decrypt" + suffix, encrypted.body(), PASSWORD);
-        assertThat(decrypted.statusCode()).isEqualTo(200);
-        assertThat(decrypted.body()).isEqualTo(plain);
-    }
-
-    @Test
-    void fetchesPublishedGitChangesWithoutRestartingServer() throws Exception {
-        var before = new JsonMapper().readValue(get("/identity/dev").body(), Environment.class);
-        REPOSITORY.update();
-        var after = new JsonMapper().readValue(get("/identity/dev").body(), Environment.class);
-        assertThat(after.getVersion()).isNotEqualTo(before.getVersion());
-        assertThat(merge(after)).containsEntry("study-update", "published");
-    }
-
-    @Test
-    void exposesHealthWithoutAdministrativeCredentials() throws Exception {
+    void exposesHealth() throws Exception {
         var response = get("/actuator/health");
         assertThat(response.statusCode()).isEqualTo(200);
         assertThat(response.body()).isEqualTo("{\"status\":\"UP\"}");
     }
 
     @Test
-    void doesNotLogCredentialsOrDecryptedValues(CapturedOutput output) throws Exception {
+    void doesNotLogSecrets(CapturedOutput output) throws Exception {
         assertThat(get("/identity/prod").statusCode()).isEqualTo(200);
-        assertThat(output.getAll()).doesNotContain(PASSWORD, LocalConfigRepository.ENCRYPTION_KEY,
-                "study-only-git-token", "fictitious-identity-prod-password");
+        assertThat(output.getAll()).doesNotContain(PROD_POSTGRES, REDIS).doesNotContain("generated security password");
     }
 
     @ParameterizedTest
     @ValueSource(strings = {"dev", "prod"})
-    void realClientNeedsOnlyThreeEnvironmentVariables(String profile) throws Exception {
+    void realClientReceivesConfigurationAndSecretsFromTheServer(String profile) throws Exception {
         var result = runClient(profile, "http://127.0.0.1:" + port);
         assertThat(result.exitCode()).as("Veja o log do cliente em %s", result.log()).isZero();
         assertThat(Files.readString(result.log())).contains("CONFIG_CLIENT_OK application=identity profile=" + profile);
@@ -204,9 +197,14 @@ class ConfigServerIntegrationTests {
                 .collect(java.util.stream.Collectors.joining(java.io.File.pathSeparator));
         var builder = new ProcessBuilder(javaExecutable, "-cp", classpath, "br.api.universum.configclient.ConfigClientProbe")
                 .redirectErrorStream(true).redirectOutput(log.toFile());
+        // O cliente não recebe nenhuma variável SECRET_: as senhas precisam vir do servidor.
+        builder.environment().keySet().removeIf(name -> name.startsWith("SECRET_"));
         builder.environment().put("SPRING_APPLICATION_NAME", "identity");
         builder.environment().put("SPRING_PROFILES_ACTIVE", profile);
         builder.environment().put("SPRING_CONFIG_IMPORT", "configserver:" + url);
+        // Como o identity e o gateway: perfil e label fixos no perfil ativo.
+        builder.environment().put("SPRING_CLOUD_CONFIG_PROFILE", profile);
+        builder.environment().put("SPRING_CLOUD_CONFIG_LABEL", profile);
         var process = builder.start();
         if (!process.waitFor(45, TimeUnit.SECONDS)) {
             process.destroyForcibly();
@@ -220,15 +218,15 @@ class ConfigServerIntegrationTests {
         return http.send(request, HttpResponse.BodyHandlers.ofString());
     }
 
-    private HttpResponse<String> post(String path, String body, String password) throws Exception {
+    private HttpResponse<String> post(String path) throws Exception {
         var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + path))
-                .header("Content-Type", "text/plain");
-        if (password != null) {
-            request.header("Authorization", "Basic " + Base64.getEncoder()
-                    .encodeToString((ADMIN + ":" + password).getBytes(StandardCharsets.UTF_8)));
-        }
-        return http.send(request.POST(HttpRequest.BodyPublishers.ofString(body)).build(),
-                HttpResponse.BodyHandlers.ofString());
+                .header("Content-Type", "text/plain").POST(HttpRequest.BodyPublishers.ofString("fictitious-input"))
+                .build();
+        return http.send(request, HttpResponse.BodyHandlers.ofString());
+    }
+
+    private Environment read(HttpResponse<String> response) {
+        return new JsonMapper().readValue(response.body(), Environment.class);
     }
 
     private Map<String, Object> merge(Environment environment) {

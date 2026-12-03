@@ -3,7 +3,6 @@ WORKDIR /workspace
 COPY pom.xml ./
 RUN mvn -B -ntp dependency:go-offline
 COPY src ./src
-COPY examples ./examples
 RUN mvn -B -ntp verify
 
 FROM eclipse-temurin:21-jre-jammy
