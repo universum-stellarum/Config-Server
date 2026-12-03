@@ -1,4 +1,5 @@
 # Base do identity, com os valores de dev. identity-prod.yaml sobrescreve o que muda em produção.
+# ${DEV_*} e ${PROD_*} vêm das variáveis de ambiente do Config Server.
 server:
   port: 8080
 spring:
@@ -7,16 +8,21 @@ spring:
       enabled: true
   datasource:
     url: jdbc:postgresql://100.64.10.1:5432/antares_dev
-    username: antares_dev_app
-    password: ${SECRET_IDENTITY_DEV_POSTGRES_PASSWORD}
+    username: ${DEV_IDENTITY_USERNAME}
+    password: ${DEV_IDENTITY_PASSWORD}
     driver-class-name: org.postgresql.Driver
   data:
     redis:
       host: 100.64.10.1
       port: 6379
-      username: default
-      password: ${SECRET_REDIS_PASSWORD}
-      database: 1
+      username: ${DEV_IDENTITY_REDIS_USERNAME}
+      password: ${DEV_IDENTITY_REDIS_PASSWORD}
+  cache:
+    redis:
+      # Todas as chaves do identity em dev ficam sob este prefixo, e o usuário do Redis (ACL) só
+      # tem acesso a ele: um serviço ou ambiente nunca enxerga as chaves do outro.
+      key-prefix: "identity:dev:"
+      use-key-prefix: true
   jpa:
     open-in-view: false
     hibernate:

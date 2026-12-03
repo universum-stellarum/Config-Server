@@ -30,15 +30,25 @@ import tools.jackson.databind.json.JsonMapper;
 
 /** Sobe o Config Server com os arquivos reais de configurations/ e senhas fictícias nas variáveis. */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
-        "SECRET_IDENTITY_DEV_POSTGRES_PASSWORD=" + ConfigServerIntegrationTests.DEV_POSTGRES,
-        "SECRET_IDENTITY_PROD_POSTGRES_PASSWORD=" + ConfigServerIntegrationTests.PROD_POSTGRES,
-        "SECRET_REDIS_PASSWORD=" + ConfigServerIntegrationTests.REDIS})
+        "DEV_IDENTITY_USERNAME=" + ConfigServerIntegrationTests.DEV_USERNAME,
+        "DEV_IDENTITY_PASSWORD=" + ConfigServerIntegrationTests.DEV_POSTGRES,
+        "DEV_IDENTITY_REDIS_USERNAME=" + ConfigServerIntegrationTests.DEV_REDIS_USERNAME,
+        "DEV_IDENTITY_REDIS_PASSWORD=" + ConfigServerIntegrationTests.DEV_REDIS,
+        "PROD_IDENTITY_USERNAME=" + ConfigServerIntegrationTests.PROD_USERNAME,
+        "PROD_IDENTITY_PASSWORD=" + ConfigServerIntegrationTests.PROD_POSTGRES,
+        "PROD_IDENTITY_REDIS_USERNAME=" + ConfigServerIntegrationTests.PROD_REDIS_USERNAME,
+        "PROD_IDENTITY_REDIS_PASSWORD=" + ConfigServerIntegrationTests.PROD_REDIS})
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 @ExtendWith(OutputCaptureExtension.class)
 class ConfigServerIntegrationTests {
-    static final String DEV_POSTGRES = "fictitious-identity-dev-postgres-password";
-    static final String PROD_POSTGRES = "fictitious-identity-prod-postgres-password";
-    static final String REDIS = "fictitious-redis-password";
+    static final String DEV_USERNAME = "fictitious-dev-identity-username";
+    static final String DEV_POSTGRES = "fictitious-dev-identity-password";
+    static final String DEV_REDIS_USERNAME = "fictitious-dev-identity-redis-username";
+    static final String DEV_REDIS = "fictitious-dev-identity-redis-password";
+    static final String PROD_USERNAME = "fictitious-prod-identity-username";
+    static final String PROD_POSTGRES = "fictitious-prod-identity-password";
+    static final String PROD_REDIS_USERNAME = "fictitious-prod-identity-redis-username";
+    static final String PROD_REDIS = "fictitious-prod-identity-redis-password";
     private final HttpClient http = HttpClient.newHttpClient();
     @LocalServerPort int port;
     @Autowired ApplicationContext context;
@@ -55,10 +65,16 @@ class ConfigServerIntegrationTests {
         var response = get("/identity/" + profile);
         assertThat(response.statusCode()).isEqualTo(200);
         Map<String, Object> properties = merge(read(response));
+        boolean dev = profile.equals("dev");
         assertThat(properties)
-                .containsEntry("spring.datasource.password", profile.equals("dev") ? DEV_POSTGRES : PROD_POSTGRES)
-                .containsEntry("spring.data.redis.password", REDIS)
-                .containsEntry("spring.data.redis.database", profile.equals("dev") ? 1 : 0)
+                .containsEntry("spring.datasource.username", dev ? DEV_USERNAME : PROD_USERNAME)
+                .containsEntry("spring.datasource.password", dev ? DEV_POSTGRES : PROD_POSTGRES)
+                .containsEntry("spring.data.redis.username", dev ? DEV_REDIS_USERNAME : PROD_REDIS_USERNAME)
+                .containsEntry("spring.data.redis.password", dev ? DEV_REDIS : PROD_REDIS)
+                // Isolamento no Redis por prefixo de chave, sem databases numerados.
+                .containsEntry("spring.cache.redis.key-prefix", "identity:" + profile + ":")
+                .containsEntry("spring.cache.redis.use-key-prefix", true)
+                .doesNotContainKey("spring.data.redis.database")
                 .containsEntry("spring.datasource.driver-class-name", "org.postgresql.Driver")
                 // Emissor e público do identity vêm dos mesmos valores que todos usam para validar tokens.
                 .containsEntry("app.jwt.issuer", "${spring.security.oauth2.resourceserver.jwt.issuer-uri}")
@@ -70,7 +86,7 @@ class ConfigServerIntegrationTests {
                         "https://" + host + ".universum.api.br/.well-known/jwks.json");
         // CORS é responsabilidade do gateway.
         assertThat(properties.keySet()).noneMatch(key -> key.startsWith("app.cors."));
-        assertThat(response.body()).doesNotContain("${SECRET_");
+        assertThat(response.body()).doesNotContain("${DEV_", "${PROD_");
     }
 
     @ParameterizedTest
@@ -91,7 +107,7 @@ class ConfigServerIntegrationTests {
                 .containsEntry("server.port", 8080)
                 .doesNotContainKeys("gateway.security.public-post-paths", "gateway.security.jwt-audience");
         assertThat(properties.keySet()).noneMatch(key -> key.startsWith("spring.datasource."));
-        assertThat(response.body()).doesNotContain(DEV_POSTGRES, PROD_POSTGRES, REDIS);
+        assertThat(response.body()).doesNotContain(DEV_POSTGRES, PROD_POSTGRES, DEV_REDIS, PROD_REDIS);
     }
 
     @Test
@@ -163,7 +179,7 @@ class ConfigServerIntegrationTests {
     @Test
     void doesNotLogSecrets(CapturedOutput output) throws Exception {
         assertThat(get("/identity/prod").statusCode()).isEqualTo(200);
-        assertThat(output.getAll()).doesNotContain(PROD_POSTGRES, REDIS).doesNotContain("generated security password");
+        assertThat(output.getAll()).doesNotContain(PROD_POSTGRES, PROD_REDIS, PROD_USERNAME).doesNotContain("generated security password");
     }
 
     @ParameterizedTest
@@ -197,8 +213,8 @@ class ConfigServerIntegrationTests {
                 .collect(java.util.stream.Collectors.joining(java.io.File.pathSeparator));
         var builder = new ProcessBuilder(javaExecutable, "-cp", classpath, "br.api.universum.configclient.ConfigClientProbe")
                 .redirectErrorStream(true).redirectOutput(log.toFile());
-        // O cliente não recebe nenhuma variável SECRET_: as senhas precisam vir do servidor.
-        builder.environment().keySet().removeIf(name -> name.startsWith("SECRET_"));
+        // O cliente não recebe nenhuma variável DEV_ ou PROD_: os secrets precisam vir do servidor.
+        builder.environment().keySet().removeIf(name -> name.startsWith("DEV_") || name.startsWith("PROD_"));
         builder.environment().put("SPRING_APPLICATION_NAME", "identity");
         builder.environment().put("SPRING_PROFILES_ACTIVE", profile);
         builder.environment().put("SPRING_CONFIG_IMPORT", "configserver:" + url);

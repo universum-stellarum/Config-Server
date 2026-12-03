@@ -2,11 +2,15 @@
 spring:
   datasource:
     url: jdbc:postgresql://100.64.10.1:5432/antares
-    username: antares_app
-    password: ${SECRET_IDENTITY_PROD_POSTGRES_PASSWORD}
+    username: ${PROD_IDENTITY_USERNAME}
+    password: ${PROD_IDENTITY_PASSWORD}
   data:
     redis:
-      database: 0
+      username: ${PROD_IDENTITY_REDIS_USERNAME}
+      password: ${PROD_IDENTITY_REDIS_PASSWORD}
+  cache:
+    redis:
+      key-prefix: "identity:prod:"
 springdoc:
   api-docs:
     enabled: false

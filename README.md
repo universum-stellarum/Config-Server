@@ -22,7 +22,7 @@ IntelliJ / microserviços Docker
              ▼
      Aldebaran :8888 ── lê ──► src/main/resources/configurations/*.yaml (dentro do jar)
              │
-             └──── troca ${SECRET_*} pelas variáveis de ambiente do container
+             └──── troca ${DEV_*} e ${PROD_*} pelas variáveis de ambiente do container
 ```
 
 O Config Server expõe configurações através dos controllers oficiais do Spring, com o backend
@@ -39,7 +39,7 @@ src/main/java/br/api/universum/configserver/
 ├── ConfigServerApplication.java
 ├── config/SecurityConfiguration.java
 ├── logging/RequestLogFilter.java
-└── secrets/EnvironmentSecretResolver.java   # troca ${SECRET_*} pelas variáveis de ambiente
+└── secrets/EnvironmentSecretResolver.java   # troca ${DEV_*} e ${PROD_*} pelas variáveis de ambiente
 src/main/resources/application.yml
 src/main/resources/configurations/           # configurações dos microserviços
 src/test/java/                               # integração real com HTTP e Config Client
@@ -101,38 +101,69 @@ Com `add-label-locations=false`, o servidor ignora esse valor.
 
 ### Secrets sensíveis
 
-Os YAMLs têm todas as configurações, **menos os secrets sensíveis**. No lugar deles fica uma
-referência a uma variável de ambiente do Config Server, sempre com o prefixo `SECRET_`:
+Os YAMLs têm todas as configurações, **menos os secrets sensíveis**: usuários e senhas. No lugar
+deles fica uma referência a uma variável de ambiente do Config Server, com o ambiente na frente
+do nome:
 
 ```yaml
 spring:
   datasource:
-    password: ${SECRET_IDENTITY_DEV_POSTGRES_PASSWORD}
-  data:
-    redis:
-      password: ${SECRET_REDIS_PASSWORD}
+    username: ${DEV_IDENTITY_USERNAME}
+    password: ${DEV_IDENTITY_PASSWORD}
 ```
 
-Antes de responder, o servidor troca cada `${SECRET_...}` pelo valor da variável de mesmo nome.
-O cliente recebe a senha pronta e não precisa de nenhuma variável `SECRET_`. Isso é feito por
-`EnvironmentSecretResolver`, no ponto de extensão oficial `EnvironmentEncryptor`, o mesmo que o
-Spring usa para valores `{cipher}`.
+Antes de responder, o servidor troca cada `${DEV_...}` e `${PROD_...}` pelo valor da variável de
+mesmo nome. O cliente recebe o valor pronto e não precisa de nenhuma dessas variáveis. Isso é
+feito por `EnvironmentSecretResolver`, no ponto de extensão oficial `EnvironmentEncryptor`, o
+mesmo que o Spring usa para valores `{cipher}`.
 
-- Só nomes com o prefixo `SECRET_` são resolvidos no servidor. Qualquer outro placeholder, como
-  `${gateway.routes.identity}`, segue intacto para o cliente resolver.
+- Só nomes que começam com `DEV_` ou `PROD_` são resolvidos no servidor. Qualquer outro
+  placeholder, como `${gateway.routes.identity}` ou `${HOME}`, segue intacto para o cliente
+  resolver; assim um placeholder no YAML nunca expõe outras variáveis do container.
 - Se a variável não existir ou estiver vazia, a consulta daquele serviço falha com 500 e o log
   do servidor diz qual variável falta, sem mostrar valores. O cliente não sobe com senha vazia.
+- Como a base de cada serviço é dev, a resposta de prod também carrega as variáveis `DEV_`:
+  todas, de dev e de prod, precisam estar definidas.
 
-Secrets atuais:
+Secrets atuais, no formato `<AMBIENTE>_<SERVIÇO>_<CAMPO>`:
 
 | Variável | Usada em |
 | --- | --- |
-| `SECRET_IDENTITY_DEV_POSTGRES_PASSWORD` | `identity.yaml`, senha do Postgres de dev |
-| `SECRET_IDENTITY_PROD_POSTGRES_PASSWORD` | `identity-prod.yaml`, senha do Postgres de prod |
-| `SECRET_REDIS_PASSWORD` | `identity.yaml`, senha do Redis (a mesma nos dois ambientes) |
+| `DEV_IDENTITY_USERNAME`, `DEV_IDENTITY_PASSWORD` | `identity.yaml`, Postgres de dev |
+| `DEV_IDENTITY_REDIS_USERNAME`, `DEV_IDENTITY_REDIS_PASSWORD` | `identity.yaml`, Redis de dev |
+| `PROD_IDENTITY_USERNAME`, `PROD_IDENTITY_PASSWORD` | `identity-prod.yaml`, Postgres de prod |
+| `PROD_IDENTITY_REDIS_USERNAME`, `PROD_IDENTITY_REDIS_PASSWORD` | `identity-prod.yaml`, Redis de prod |
 
-Para um secret novo, use `${SECRET_<NOME>}` no YAML e adicione a variável ao `compose.yml`,
+Para um secret novo, use `${DEV_<SERVIÇO>_<CAMPO>}` no `<serviço>.yaml` e
+`${PROD_<SERVIÇO>_<CAMPO>}` no `<serviço>-prod.yaml`, e adicione as variáveis ao `compose.yml`,
 ao `.env.example`, a esta tabela e ao Environment do Dokploy.
+
+### Redis: um prefixo por serviço e ambiente
+
+Os serviços não usam databases numerados do Redis: eles não isolam nada (qualquer conexão
+troca de database com `SELECT`) e não existem no Redis Cluster. Cada serviço e ambiente usa um
+prefixo de chave próprio, definido no seu YAML:
+
+```yaml
+spring:
+  cache:
+    redis:
+      key-prefix: "identity:dev:"     # identity:prod: em identity-prod.yaml
+      use-key-prefix: true
+```
+
+O prefixo vale para o cache do Spring (`@Cacheable`). Se o serviço usar `RedisTemplate`
+diretamente, ele mesmo precisa aplicar o prefixo às chaves.
+
+O isolamento de verdade vem do Redis: um usuário por serviço e ambiente, com ACL restrito ao
+prefixo. Mesmo com um bug, o Redis recusa o acesso às chaves de outro serviço ou ambiente:
+
+```text
+ACL SETUSER identity-dev on >SENHA ~identity:dev:* &identity:dev:* +@all -@dangerous
+ACL SETUSER identity-prod on >SENHA ~identity:prod:* &identity:prod:* +@all -@dangerous
+```
+
+Use esses usuários e senhas em `DEV_IDENTITY_REDIS_*` e `PROD_IDENTITY_REDIS_*`.
 
 ## 2. Configure as variáveis do Aldebaran
 
@@ -141,9 +172,9 @@ Copie `.env.example` para `.env` local ou preencha Environment no Dokploy.
 | Variável | Uso |
 | --- | --- |
 | `CONFIG_SERVER_BIND_IP` | IPv4 da Tailscale realmente atribuído ao host Linux; obrigatório no Compose |
-| `SERVER_PORT` | Porta interna e publicada; padrão 8888 |
-| `SECRET_*` | Secrets sensíveis dos serviços; veja a tabela acima |
+| `DEV_*`, `PROD_*` | Secrets dos serviços; veja a tabela acima |
 
+A porta é fixa: `8888`.
 Nunca versione o `.env`.
 Valores com caracteres especiais devem usar aspas simples no formato dotenv.
 O Compose usa `environment:` para encaminhar explicitamente cada variável; um arquivo
@@ -247,7 +278,7 @@ spring:
 Sem `spring.cloud.config.profile`, o Config Data consulta primeiro `/identity/default`, que
 devolve a base, com os valores de dev.
 O import obrigatório, **sem `optional:`**, faz a inicialização falhar se o servidor estiver
-indisponível. O cliente não precisa de nenhuma variável `SECRET_`.
+indisponível. O cliente não precisa de nenhuma variável `DEV_` ou `PROD_`.
 
 Use o mesmo endereço na execução local pelo IntelliJ e nos containers.
 `localhost`/127.0.0.1 dentro de um container aponta para o próprio container.
@@ -284,10 +315,10 @@ docker build -t config-server:local .
 No Windows, use `.\mvnw.cmd clean verify`.
 
 Os testes sobem o Config Server com os YAMLs reais de `configurations/` e senhas fictícias nas
-variáveis `SECRET_*`. Verificam os dois perfis do identity e do gateway, a troca dos secrets,
+variáveis `DEV_*` e `PROD_*`. Verificam os dois perfis do identity e do gateway, a troca dos secrets,
 a preservação dos demais placeholders, a separação entre DEV e PROD, o bloqueio de escrita e
 criptografia, a ausência de secrets no log e clientes Spring reais em JVMs separadas, que recebem
-as senhas sem ter nenhuma variável `SECRET_`.
+usuários e senhas sem ter nenhuma variável `DEV_` ou `PROD_`.
 Não é necessário Tailscale, Postgres ou Redis para a suíte.
 
 Resultados realmente executados e limitações do ambiente: [docs/VERIFICACAO.md](docs/VERIFICACAO.md).

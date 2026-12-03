@@ -15,20 +15,19 @@ import org.springframework.stereotype.Component;
 /**
  * Entrega os secrets sensíveis a partir das variáveis de ambiente do próprio Config Server.
  * <p>
- * Nos arquivos de {@code configurations/}, um valor como {@code ${SECRET_REDIS_PASSWORD}} é trocado,
- * antes da resposta, pelo valor da variável {@code SECRET_REDIS_PASSWORD} deste servidor. Só nomes com o
- * prefixo {@code SECRET_} são resolvidos aqui: qualquer outro placeholder, como
- * {@code ${gateway.routes.identity}}, segue intacto para o cliente resolver.
+ * Nos arquivos de {@code configurations/}, um valor como {@code ${DEV_IDENTITY_PASSWORD}} é trocado,
+ * antes da resposta, pelo valor da variável {@code DEV_IDENTITY_PASSWORD} deste servidor. Só nomes que
+ * começam pelo ambiente ({@code DEV_} ou {@code PROD_}) são resolvidos aqui: qualquer outro placeholder,
+ * como {@code ${gateway.routes.identity}} ou {@code ${HOME}}, segue intacto para o cliente resolver.
+ * Assim, um placeholder qualquer no YAML nunca expõe outras variáveis do container.
  * <p>
  * Usa o ponto de extensão oficial {@link EnvironmentEncryptor}, o mesmo dos valores {@code {cipher}}.
- * Se a variável não existir ou estiver vazia, a consulta falha em vez de entregar uma senha vazia.
+ * Se a variável não existir ou estiver vazia, a consulta falha em vez de entregar um valor vazio.
  */
 @Component
 public class EnvironmentSecretResolver implements EnvironmentEncryptor {
 
-    static final String PREFIX = "SECRET_";
-
-    private static final Pattern SECRET = Pattern.compile("\\$\\{(" + PREFIX + "[A-Z0-9_]+)}");
+    private static final Pattern SECRET = Pattern.compile("\\$\\{((?:DEV|PROD)_[A-Z0-9_]+)}");
 
     private final PropertyResolver variables;
 
@@ -51,7 +50,7 @@ public class EnvironmentSecretResolver implements EnvironmentEncryptor {
         if (value instanceof PropertyValueDescriptor descriptor) {
             return new PropertyValueDescriptor(resolve(key, descriptor.getValue()), descriptor.getOrigin());
         }
-        if (!(value instanceof String text) || !text.contains("${" + PREFIX)) {
+        if (!(value instanceof String text) || !text.contains("${")) {
             return value;
         }
         return SECRET.matcher(text).replaceAll(match -> Matcher.quoteReplacement(lookup(key, match.group(1))));

@@ -6,7 +6,7 @@ import org.springframework.boot.WebApplicationType;
 import org.springframework.boot.autoconfigure.EnableAutoConfiguration;
 import org.springframework.context.annotation.Configuration;
 
-/** Executado em outra JVM só com as variáveis de bootstrap de um serviço e sem nenhuma variável SECRET_. */
+/** Executado em outra JVM só com as variáveis de bootstrap de um serviço e sem nenhuma variável DEV_ ou PROD_. */
 @Configuration(proxyBeanMethods = false)
 @EnableAutoConfiguration
 public class ConfigClientProbe {
@@ -19,12 +19,15 @@ public class ConfigClientProbe {
             var environment = context.getEnvironment();
             String name = environment.getProperty("spring.application.name");
             String profile = environment.getProperty("spring.profiles.active");
-            String expected = "fictitious-" + name + "-" + profile + "-postgres-password";
-            if (!expected.equals(environment.getProperty("spring.datasource.password"))) {
-                throw new IllegalStateException("O cliente não recebeu a senha do Postgres vinda do servidor");
+            // Valores fictícios que o teste define nas variáveis DEV_* e PROD_* do servidor.
+            String secret = "fictitious-" + profile + "-" + name + "-";
+            if (!(secret + "username").equals(environment.getProperty("spring.datasource.username"))
+                    || !(secret + "password").equals(environment.getProperty("spring.datasource.password"))) {
+                throw new IllegalStateException("O cliente não recebeu o usuário e a senha do Postgres vindos do servidor");
             }
-            if (!"fictitious-redis-password".equals(environment.getProperty("spring.data.redis.password"))) {
-                throw new IllegalStateException("O cliente não recebeu a senha do Redis vinda do servidor");
+            if (!(secret + "redis-username").equals(environment.getProperty("spring.data.redis.username"))
+                    || !(secret + "redis-password").equals(environment.getProperty("spring.data.redis.password"))) {
+                throw new IllegalStateException("O cliente não recebeu o usuário e a senha do Redis vindos do servidor");
             }
             if (environment.getProperty("universum.services.identity.url") == null) {
                 throw new IllegalStateException("O cliente não recebeu a configuração comum");
