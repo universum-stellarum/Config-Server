@@ -154,11 +154,9 @@ spring:
 O prefixo vale para o cache do Spring (`@Cacheable`). Se o serviço usar `RedisTemplate`
 diretamente, ele mesmo precisa aplicar o prefixo às chaves.
 
-O isolamento de verdade vem do Redis: um usuário por serviço e ambiente, restrito ao prefixo.
-Mesmo com um bug, o Redis recusa o acesso às chaves de outro serviço ou ambiente. Os usuários são
-criados pelo repositório do Redis a partir de `REDIS_USER_<SERVIÇO>_<AMBIENTE>`: por exemplo,
-`REDIS_USER_IDENTITY_DEV` cria `identity-dev`, restrito a `identity:dev:*`. Use esse usuário e a
-mesma senha em `DEV_IDENTITY_REDIS_USERNAME` e `DEV_IDENTITY_REDIS_PASSWORD`.
+Todos os serviços usam o usuário `default` do Redis: em `DEV_IDENTITY_REDIS_USERNAME` e
+`PROD_IDENTITY_REDIS_USERNAME`, use `default`, e nas senhas, a do Redis. O prefixo separa as
+chaves, mas não impede o acesso: com a senha, um serviço alcança as chaves dos outros.
 
 O cache tem TTL (`spring.cache.redis.time-to-live`): o Redis só descarta chaves com TTL quando a
 memória enche, e assim o cache nunca disputa espaço com dados persistentes.

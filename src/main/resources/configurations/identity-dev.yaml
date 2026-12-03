@@ -10,8 +10,8 @@ spring:
       password: ${DEV_IDENTITY_REDIS_PASSWORD}
   cache:
     redis:
-      # Todas as chaves do identity neste ambiente ficam sob este prefixo, e o usuário do Redis (ACL)
-      # só tem acesso a ele: um serviço ou ambiente nunca enxerga as chaves do outro.
+      # Todas as chaves do identity neste ambiente ficam sob este prefixo, separadas das de
+      # outros serviços e ambientes na mesma instância do Redis.
       key-prefix: "identity:dev:"
 springdoc:
   api-docs:
