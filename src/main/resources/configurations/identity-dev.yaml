@@ -15,6 +15,7 @@ spring:
       key-prefix: "identity:dev:"
 springdoc:
   api-docs:
+    version: openapi_3_0
     enabled: true
   swagger-ui:
     enabled: true
