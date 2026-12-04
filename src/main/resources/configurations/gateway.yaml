@@ -19,3 +19,10 @@ gateway:
     storage: http://storage:8080
     notification: http://notification:8080
     finance: http://finance:8080
+
+logging:
+  level:
+    # Autenticação e autorização: rotas liberadas, negadas e falhas de token.
+    org.springframework.security: DEBUG
+    # Qual rota atendeu cada requisição.
+    org.springframework.cloud.gateway: DEBUG
