@@ -6,8 +6,8 @@ spring:
     password: ${PROD_IDENTITY_PASSWORD}
   data:
     redis:
-      username: ${PROD_IDENTITY_REDIS_USERNAME}
-      password: ${PROD_IDENTITY_REDIS_PASSWORD}
+      username: ${REDIS_USERNAME}
+      password: ${REDIS_PASSWORD}
   cache:
     redis:
       # Todas as chaves do identity neste ambiente ficam sob este prefixo, separadas das de
