@@ -1,0 +1,18 @@
+spring:
+  datasource:
+    url: jdbc:postgresql://postgres.database.internal/checking_account
+    username: ${PROD_CHECKING_ACCOUNT_USERNAME}
+    password: ${PROD_CHECKING_ACCOUNT_PASSWORD}
+  data:
+    redis:
+      username: ${REDIS_USERNAME}
+      password: ${REDIS_PASSWORD}
+  cache:
+    redis:
+      key-prefix: "checking-account:dev:"
+springdoc:
+  api-docs:
+    version: openapi_3_0
+    enabled: true
+  swagger-ui:
+    enabled: true
