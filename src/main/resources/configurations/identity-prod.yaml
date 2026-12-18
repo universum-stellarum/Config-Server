@@ -1,6 +1,6 @@
 spring:
   datasource:
-    url: jdbc:oracle:thin:@//thinkcentre:1521/production
+    url: jdbc:oracle:thin:@//oracle:1521/production
     username: ${PROD_IDENTITY_USERNAME}
     password: ${PROD_IDENTITY_PASSWORD}
   data:

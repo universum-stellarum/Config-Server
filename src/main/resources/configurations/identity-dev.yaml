@@ -1,7 +1,6 @@
-# ${DEV_*} vêm das variáveis de ambiente do Config Server.
 spring:
   datasource:
-    url: jdbc:oracle:thin:@//thinkcentre:1521/development
+    url: jdbc:oracle:thin:@//100.64.10.1:1521/development
     username: ${DEV_IDENTITY_USERNAME}
     password: ${DEV_IDENTITY_PASSWORD}
   data:
