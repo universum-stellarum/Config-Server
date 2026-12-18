@@ -1,7 +1,6 @@
-# ${PROD_*} vêm das variáveis de ambiente do Config Server.
 spring:
   datasource:
-    url: jdbc:postgresql://postgresql-18/antares
+    url: jdbc:oracle:thin:@//thinkcentre:1521/production
     username: ${PROD_IDENTITY_USERNAME}
     password: ${PROD_IDENTITY_PASSWORD}
   data:
@@ -10,8 +9,6 @@ spring:
       password: ${REDIS_PASSWORD}
   cache:
     redis:
-      # Todas as chaves do identity neste ambiente ficam sob este prefixo, separadas das de
-      # outros serviços e ambientes na mesma instância do Redis.
       key-prefix: "identity:prod:"
 springdoc:
   api-docs:

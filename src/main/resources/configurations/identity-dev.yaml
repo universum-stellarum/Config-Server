@@ -1,7 +1,7 @@
 # ${DEV_*} vêm das variáveis de ambiente do Config Server.
 spring:
   datasource:
-    url: jdbc:postgresql://postgres.database.internal/antares_dev
+    url: jdbc:oracle:thin:@//thinkcentre:1521/development
     username: ${DEV_IDENTITY_USERNAME}
     password: ${DEV_IDENTITY_PASSWORD}
   data:
@@ -10,8 +10,6 @@ spring:
       password: ${REDIS_PASSWORD}
   cache:
     redis:
-      # Todas as chaves do identity neste ambiente ficam sob este prefixo, separadas das de
-      # outros serviços e ambientes na mesma instância do Redis.
       key-prefix: "identity:dev:"
 springdoc:
   api-docs:

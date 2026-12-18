@@ -1,20 +1,17 @@
-# Comum ao identity nos dois ambientes; o que muda fica em identity-dev.yaml e identity-prod.yaml.
 server:
   port: 8080
 spring:
   threads:
     virtual:
       enabled: true
-  # postgresql-18 e redis: aliases na rede Docker database, nas portas padrão (5432 e 6379).
   datasource:
-    driver-class-name: org.postgresql.Driver
+    driver-class-name: oracle.jdbc.OracleDriver
   data:
     redis:
       host: redis
   cache:
     redis:
       use-key-prefix: true
-      # Com TTL, o Redis pode descartar o cache quando a memória enche, sem tocar nos dados.
       time-to-live: 1h
   jpa:
     open-in-view: false
@@ -24,7 +21,6 @@ spring:
     enabled: true
 app:
   jwt:
-    # Os mesmos valores que todos os serviços usam para validar os tokens (application*.yaml).
     issuer: ${spring.security.oauth2.resourceserver.jwt.issuer-uri}
     audience: ${spring.security.oauth2.resourceserver.jwt.audiences}
   rate-limit:
