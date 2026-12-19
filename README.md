@@ -37,7 +37,12 @@ O código de produção tem somente:
 ```text
 src/main/java/br/api/universum/configserver/
 ├── ConfigServerApplication.java
-├── config/SecurityConfiguration.java
+├── config/
+│   ├── SecurityConfiguration.java
+│   └── EnvironmentRepositoryConfiguration.java
+├── secrets/
+│   ├── EnvironmentVariableRepository.java
+│   └── EnvironmentSecretResolver.java
 └── logging/RequestLogFilter.java
 src/main/resources/application.yml
 src/main/resources/configurations/           # configurações dos microserviços
@@ -112,19 +117,25 @@ spring:
 ```
 
 Antes de responder, o servidor troca cada `${DEV_...}` e `${PROD_...}` pelo valor da variável de
-mesmo nome. O cliente recebe o valor pronto e não precisa de nenhuma dessas variáveis. Isso é
+mesmo nome, além de `${REDIS_USERNAME}` e `${REDIS_PASSWORD}`, compartilhadas pelos serviços.
+O cliente recebe o valor pronto e não precisa de nenhuma dessas variáveis. Isso é
 feito por `EnvironmentVariableRepository` e `EnvironmentSecretResolver`: o backend nativo lê os
 YAMLs e o resolvedor substitui as variáveis diretamente. Não há etapa de criptografia ou
 descriptografia; o processamento de criptografia do Config Server fica desativado.
 
+O endpoint JSON oficial, sozinho, preserva os placeholders para o cliente resolver. A fábrica
+`EnvironmentRepositoryConfiguration` seleciona a extensão do backend nativo que faz a substituição
+dos secrets antes da resposta, mantendo a ordem dos arquivos e os tipos dos valores.
+
 Cada acesso gera um log simples com método HTTP, caminho e status. Os valores das variáveis,
 headers, query string e corpos das requisições e respostas não são registrados.
 
-- Só nomes que começam com `DEV_` ou `PROD_` são resolvidos no servidor. Qualquer outro
+- Só nomes que começam com `DEV_` ou `PROD_`, além de `REDIS_USERNAME` e `REDIS_PASSWORD`,
+  são resolvidos no servidor. Qualquer outro
   placeholder, como `${gateway.routes.identity}` ou `${HOME}`, segue intacto para o cliente
   resolver; assim um placeholder no YAML nunca expõe outras variáveis do container.
-- Se a variável não existir ou estiver vazia, a consulta daquele serviço falha com 500 e o log
-  do servidor diz qual variável falta, sem mostrar valores. O cliente não sobe com senha vazia.
+- Se a variável não existir ou estiver vazia, a consulta daquele serviço falha com 500.
+  A exceção identifica somente o nome da variável; a resposta HTTP não expõe a mensagem nem valores.
 - Cada resposta usa só as variáveis do próprio ambiente: `/identity/dev` não depende das
   variáveis `PROD_`, e vice-versa.
 
@@ -132,10 +143,11 @@ Secrets atuais, no formato `<AMBIENTE>_<SERVIÇO>_<CAMPO>`:
 
 | Variável | Usada em |
 | --- | --- |
-| `DEV_IDENTITY_USERNAME`, `DEV_IDENTITY_PASSWORD` | `identity-dev.yaml`, Postgres de dev |
-| `DEV_IDENTITY_REDIS_USERNAME`, `DEV_IDENTITY_REDIS_PASSWORD` | `identity-dev.yaml`, Redis de dev |
-| `PROD_IDENTITY_USERNAME`, `PROD_IDENTITY_PASSWORD` | `identity-prod.yaml`, Postgres de prod |
-| `PROD_IDENTITY_REDIS_USERNAME`, `PROD_IDENTITY_REDIS_PASSWORD` | `identity-prod.yaml`, Redis de prod |
+| `DEV_IDENTITY_USERNAME`, `DEV_IDENTITY_PASSWORD` | `identity-dev.yaml`, Oracle de dev |
+| `PROD_IDENTITY_USERNAME`, `PROD_IDENTITY_PASSWORD` | `identity-prod.yaml`, Oracle de prod |
+| `DEV_CHECKING_ACCOUNT_USERNAME`, `DEV_CHECKING_ACCOUNT_PASSWORD` | `checking-account-dev.yaml`, Postgres de dev |
+| `PROD_CHECKING_ACCOUNT_USERNAME`, `PROD_CHECKING_ACCOUNT_PASSWORD` | `checking-account-prod.yaml`, Postgres de prod |
+| `REDIS_USERNAME`, `REDIS_PASSWORD` | Redis do identity e checking-account, em ambos os ambientes |
 
 Para um secret novo, use `${DEV_<SERVIÇO>_<CAMPO>}` no `<serviço>-dev.yaml` e
 `${PROD_<SERVIÇO>_<CAMPO>}` no `<serviço>-prod.yaml`, e adicione as variáveis ao `compose.yml`,
@@ -157,8 +169,8 @@ spring:
 O prefixo vale para o cache do Spring (`@Cacheable`). Se o serviço usar `RedisTemplate`
 diretamente, ele mesmo precisa aplicar o prefixo às chaves.
 
-Todos os serviços usam o usuário `default` do Redis: em `DEV_IDENTITY_REDIS_USERNAME` e
-`PROD_IDENTITY_REDIS_USERNAME`, use `default`, e nas senhas, a do Redis. O prefixo separa as
+Todos os serviços usam as mesmas credenciais do Redis: em `REDIS_USERNAME`, use `default`,
+e em `REDIS_PASSWORD`, a senha do Redis. O prefixo separa as
 chaves, mas não impede o acesso: com a senha, um serviço alcança as chaves dos outros.
 
 O cache tem TTL (`spring.cache.redis.time-to-live`): o Redis só descarta chaves com TTL quando a
@@ -176,7 +188,8 @@ Copie `.env.example` para `.env` local ou preencha as variáveis de ambiente do 
 
 | Variável | Uso |
 | --- | --- |
-| `DEV_*`, `PROD_*` | Secrets dos serviços; veja a tabela acima |
+| `DEV_*`, `PROD_*` | Secrets dos bancos dos serviços; veja a tabela acima |
+| `REDIS_USERNAME`, `REDIS_PASSWORD` | Credenciais compartilhadas do Redis |
 
 A porta é fixa: `8888`.
 Nunca versione o `.env`.
@@ -280,11 +293,13 @@ docker build -t config-server:local .
 
 No Windows, use `.\mvnw.cmd clean verify`.
 
-Os testes sobem o Config Server com os YAMLs reais de `configurations/` e senhas fictícias nas
-variáveis `DEV_*` e `PROD_*`. Verificam os dois perfis do identity e do gateway, a troca dos secrets,
-a preservação dos demais placeholders, a separação entre DEV e PROD, o bloqueio de escrita e
-criptografia, a ausência de secrets no log e clientes Spring reais em JVMs separadas, que recebem
-usuários e senhas sem ter nenhuma variável `DEV_` ou `PROD_`.
+Os testes sobem o Config Server em uma JVM separada, com os YAMLs reais de `configurations/`
+e variáveis de ambiente com senhas fictícias. Verificam a troca dos secrets do identity em DEV e PROD,
+o checking-account, a preservação dos demais placeholders e tipos, a separação entre ambientes,
+os labels, o formato com origem dos valores e a falha da consulta quando falta um secret.
+Testes do resolvedor verificam variáveis vazias e senhas com caracteres especiais.
+Clientes Spring reais, em outras JVMs sem as variáveis dos secrets, verificam o import
+das configurações em DEV e PROD. O log do servidor também é verificado para não conter senhas.
 Não é necessário Postgres ou Redis para a suíte.
 
 ## Referências oficiais
