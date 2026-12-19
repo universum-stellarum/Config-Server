@@ -38,8 +38,7 @@ O código de produção tem somente:
 src/main/java/br/api/universum/configserver/
 ├── ConfigServerApplication.java
 ├── config/SecurityConfiguration.java
-├── logging/RequestLogFilter.java
-└── secrets/EnvironmentSecretResolver.java   # troca ${DEV_*} e ${PROD_*} pelas variáveis de ambiente
+└── logging/RequestLogFilter.java
 src/main/resources/application.yml
 src/main/resources/configurations/           # configurações dos microserviços
 src/test/java/                               # integração real com HTTP e Config Client
@@ -114,8 +113,12 @@ spring:
 
 Antes de responder, o servidor troca cada `${DEV_...}` e `${PROD_...}` pelo valor da variável de
 mesmo nome. O cliente recebe o valor pronto e não precisa de nenhuma dessas variáveis. Isso é
-feito por `EnvironmentSecretResolver`, no ponto de extensão oficial `EnvironmentEncryptor`, o
-mesmo que o Spring usa para valores `{cipher}`.
+feito por `EnvironmentVariableRepository` e `EnvironmentSecretResolver`: o backend nativo lê os
+YAMLs e o resolvedor substitui as variáveis diretamente. Não há etapa de criptografia ou
+descriptografia; o processamento de criptografia do Config Server fica desativado.
+
+Cada acesso gera um log simples com método HTTP, caminho e status. Os valores das variáveis,
+headers, query string e corpos das requisições e respostas não são registrados.
 
 - Só nomes que começam com `DEV_` ou `PROD_` são resolvidos no servidor. Qualquer outro
   placeholder, como `${gateway.routes.identity}` ou `${HOME}`, segue intacto para o cliente

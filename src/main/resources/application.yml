@@ -10,6 +10,9 @@ spring:
       server:
         accept-empty: false
 
+        encrypt:
+          enabled: false
+
         native:
           search-locations: classpath:/configurations/
           add-label-locations: false
@@ -28,10 +31,6 @@ spring:
     error:
       include-message: never
       include-stacktrace: never
-
-universum:
-  request-log:
-    enabled: ${REQUEST_LOG_ENABLED:true}
 
 server:
   port: 8888
