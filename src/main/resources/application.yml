@@ -2,6 +2,9 @@ spring:
   application:
     name: config-server
 
+  main:
+    banner-mode: "off"
+
   profiles:
     include: native
 
@@ -35,6 +38,13 @@ spring:
 server:
   port: 8888
   forward-headers-strategy: none
+
+logging:
+  level:
+    root: "OFF"
+    request: INFO
+  pattern:
+    console: "%d{yyyy-MM-dd'T'HH:mm:ss.SSSXXX} %msg%n"
 
 management:
   endpoints:
