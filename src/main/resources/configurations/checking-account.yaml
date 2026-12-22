@@ -5,7 +5,13 @@ spring:
     virtual:
       enabled: true
   datasource:
-    driver-class-name: org.postgresql.Driver
+    driver-class-name: oracle.jdbc.OracleDriver
+    hikari:
+      maximum-pool-size: 3
+      minimum-idle: 1
+      connection-timeout: 10000
+      idle-timeout: 300000
+      max-lifetime: 1800000
   data:
     redis:
       host: redis
